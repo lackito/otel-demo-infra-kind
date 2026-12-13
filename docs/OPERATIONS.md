@@ -16,8 +16,8 @@ make prerequisites
 ```
 
 Argo CD needs access to `otel-demo-gitops-kind` on GitHub. All three referenced
-GHCR images must exist and be public. Release workflows build ARM64 images;
-AMD64 nodes need images built for their architecture.
+GHCR images must exist and be public. Release workflows build and publish
+multi-architecture images supporting both ARM64 and AMD64 nodes.
 
 ## Create or resume the environment
 
@@ -157,6 +157,69 @@ curl 'http://localhost:9200/otel-logs-*/_search?size=1&pretty'
 
 OpenSearch storage is ephemeral. Application stdout is also available through
 `kubectl logs`.
+
+## Stop or resume the environment
+
+Stop the environment when not in use to conserve CPU, memory, and power without
+destroying the cluster or redeploying its resources. Use the Docker context for
+the intended local environment.
+
+### Lifecycle commands
+
+| Operation | macOS (Colima) | Linux (Native Docker) |
+| --- | --- | --- |
+| Start | `colima start` | `docker start otel-demo-control-plane` |
+| Stop | `colima stop` | `docker stop -t 180 otel-demo-control-plane` |
+| Status | `colima status` | `docker ps -a --filter name=otel-demo-control-plane` |
+
+On macOS, stopping Colima shuts down the Linux VM and releases its computing
+resources. This also stops other containers running within that VM.
+`colima status` reports VM status, not Kubernetes readiness.
+
+On Linux, stop only the Kind node container, leaving Docker available for
+other workloads.
+
+### Linux shutdown
+
+Allow up to 180 seconds for systemd inside the Kind node to complete its
+shutdown sequence. Shorter timeouts may cause Docker to forcibly terminate
+the node.
+
+Verify the shutdown status:
+
+```bash
+docker inspect otel-demo-control-plane \
+    --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}}'
+```
+
+Exit code 130 with `OOMKilled=false` was observed after a completed systemd
+halt in approximately 91 seconds. Exit code 137 indicates SIGKILL; inspect
+`OOMKilled` and the Docker daemon logs to distinguish a shutdown timeout from
+an out-of-memory termination. A completed node halt does not guarantee that
+every workload terminated gracefully.
+
+Inspect the shutdown logs when necessary:
+
+```bash
+docker logs --tail 40 otel-demo-control-plane
+```
+
+### Validate after resuming
+
+Once the Kubernetes API server is accessible, verify node readiness and
+application health:
+
+```bash
+kubectl --context kind-otel-demo get nodes
+make application-validate
+```
+
+Container restart counts are expected to increase after restarting the node.
+
+Stopping the environment retains the existing cluster and its on-disk data.
+Unlike cluster deletion, it does not require Terraform destruction or
+redeployment. Ephemeral or in-memory application data is not guaranteed to
+survive a restart.
 
 ## Tear down
 
